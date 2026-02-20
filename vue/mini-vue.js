@@ -116,7 +116,61 @@ export function effect(fn) {
 
 /**
  * =========================================
- * 2. 编译器与模板自动解包
+ * 2. 组件实例与生命周期 (Lifecycle Hooks)
+ * =========================================
+ */
+let currentInstance = null;
+
+export function getCurrentInstance() {
+    return currentInstance;
+}
+
+function setCurrentInstance(instance) {
+    currentInstance = instance;
+}
+
+// 创建组件实例，用缩写属性名（与 Vue 3 源码一致）
+function createComponentInstance() {
+    return {
+        isMounted: false,
+        bm: null,   // beforeMount
+        m: null,    // mounted
+        bu: null,   // beforeUpdate
+        u: null,    // updated
+        bum: null,  // beforeUnmount
+        um: null,   // unmounted
+    };
+}
+
+// 通用的生命周期注册工厂
+function createHook(lifecycle) {
+    return (hook) => {
+        const instance = currentInstance;
+        if (instance) {
+            (instance[lifecycle] || (instance[lifecycle] = [])).push(hook);
+        } else {
+            console.warn(`${lifecycle} hook 只能在 setup() 中调用`);
+        }
+    };
+}
+
+export const onBeforeMount   = createHook('bm');
+export const onMounted       = createHook('m');
+export const onBeforeUpdate  = createHook('bu');
+export const onUpdated       = createHook('u');
+export const onBeforeUnmount = createHook('bum');
+export const onUnmounted     = createHook('um');
+
+// 批量调用某个生命周期的所有回调
+function invokeHooks(hooks) {
+    if (hooks) {
+        hooks.forEach(fn => fn());
+    }
+}
+
+/**
+ * =========================================
+ * 3. 编译器与模板自动解包
  * =========================================
  */
 
@@ -149,12 +203,28 @@ function setVal(context, path, value) {
     target[lastKey] = value;
 }
 
-function compile(node, context) {
+// 包装 effect，在 DOM 更新前后触发 beforeUpdate / updated 钩子
+function instanceEffect(instance, fn) {
+    let isFirst = true;
+    effect(() => {
+        if (isFirst) {
+            // 首次运行是初始渲染，不触发 update 钩子
+            fn();
+            isFirst = false;
+        } else {
+            invokeHooks(instance.bu);  // beforeUpdate
+            fn();
+            invokeHooks(instance.u);   // updated
+        }
+    });
+}
+
+function compile(node, context, instance) {
     if (node.nodeType === 3) {
         const reg = /\{\{\s*(.*?)\s*\}\}/g;
         const originalText = node.textContent;
         if (reg.test(originalText)) {
-            effect(() => {
+            instanceEffect(instance, () => {
                 node.textContent = originalText.replace(reg, (_, expr) => {
                     return getVal(context, expr.trim());
                 });
@@ -169,7 +239,7 @@ function compile(node, context) {
             const expr = attr.value;
 
             if (name === 'v-model') {
-                effect(() => {
+                instanceEffect(instance, () => {
                     node.value = getVal(context, expr);
                 });
                 node.addEventListener('input', e => {
@@ -185,17 +255,49 @@ function compile(node, context) {
     }
 
     if (node.childNodes && node.childNodes.length) {
-        node.childNodes.forEach(child => compile(child, context));
+        node.childNodes.forEach(child => compile(child, context, instance));
     }
 }
 
 export const createApp = (options) => {
+    let instance = null;
+    let root = null;
+
     return {
         mount(selector) {
-            const root = document.querySelector(selector);
+            root = document.querySelector(selector);
+            instance = createComponentInstance();
+
+            // setup() 期间设置 currentInstance，使 onXxx 钩子能注册到实例上
+            setCurrentInstance(instance);
             const setupResult = options.setup();
+            setCurrentInstance(null);
+
             const context = proxyRefs(setupResult);
-            compile(root, context);
+
+            // --- beforeMount ---
+            invokeHooks(instance.bm);
+
+            // 编译模板 & 首次渲染
+            compile(root, context, instance);
+
+            // --- mounted ---
+            instance.isMounted = true;
+            invokeHooks(instance.m);
+        },
+
+        unmount() {
+            if (!instance || !root) return;
+
+            // --- beforeUnmount ---
+            invokeHooks(instance.bum);
+
+            // 清空 DOM
+            root.innerHTML = '';
+
+            // --- unmounted ---
+            invokeHooks(instance.um);
+            instance = null;
         }
     };
 };
