@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>Mini Vue 3 (包含 ref 实现)</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; }
+        .box { border: 1px solid #42b883; padding: 20px; border-radius: 8px; width: 400px; }
+        button, input { margin-top: 10px; padding: 5px; }
+        .divider { border-top: 1px dashed #ccc; margin: 15px 0; }
+    </style>
+</head>
+<body>
+
+    <div id="app" class="box">
+        <h3>Mini Vue 3 测试 (ref & reactive)</h3>
+
+        <!-- ref 数据测试 -->
+        <div>
+            <p><strong>Ref 数据:</strong></p>
+            <p>基础计数器: {{ count }}</p>
+            <p>问候语: {{ msg }}</p>
+            <input type="text" v-model="msg" placeholder="修改 ref msg">
+            <button @click="incrementCount">点击 Count + 1</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- reactive 数据测试 -->
+        <div>
+            <p><strong>Reactive 数据:</strong></p>
+            <p>框架: {{ state.framework }} v{{ state.version }}</p>
+            <input type="text" v-model="state.framework">
+            <button @click="upgradeVersion">升级版本</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { createApp, ref, reactive } from './mini-vue.js';
+
+        /**
+         * =========================================
+         * 业务代码
+         * =========================================
+         */
+        createApp({
+            setup() {
+                const count = ref(0);
+                const msg = ref('Hello Ref!');
+
+                const state = reactive({
+                    framework: 'Vue',
+                    version: 3
+                });
+
+                const incrementCount = () => {
+                    count.value++;
+                };
+
+                const upgradeVersion = () => {
+                    state.version++;
+                };
+
+                return {
+                    count,
+                    msg,
+                    state,
+                    incrementCount,
+                    upgradeVersion
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
