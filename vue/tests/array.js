@@ -78,10 +78,29 @@ console.log("\n--- 测试5: pauseTracking 避免无限循环 ---");
 const arr5 = ref([]);
 
 effect(() => {
-  pauseTracking();  // 暂停依赖追踪
   arr5.value.push(1);
-  enableTracking();  // 恢复依赖追踪
   console.log("effect 执行, length:", arr5.value.length);
 });
 
 console.log("测试5 完成，不会无限循环");
+
+// 测试6: 其他数组 mutation 方法也应避免无限循环
+console.log("\n--- 测试6: 其他 mutation 方法避免无限循环 ---");
+const arr6 = ref([1, 2, 3]);
+const mutations = [
+  () => arr6.value.pop(),
+  () => arr6.value.shift(),
+  () => arr6.value.unshift(0),
+  () => arr6.value.splice(1, 1, 9),
+  () => arr6.value.sort((a, b) => a - b),
+  () => arr6.value.reverse(),
+];
+
+mutations.forEach((mutate, index) => {
+  let runCount = 0;
+  effect(() => {
+    mutate();
+    runCount++;
+  });
+  console.log(`mutation ${index + 1} 完成, effect 执行次数:`, runCount);
+});

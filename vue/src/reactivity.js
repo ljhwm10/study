@@ -27,6 +27,9 @@ export function track(target, key) {
 }
 
 export function trigger(target, key) {
+    // 如果处于暂停追踪状态（如在数组 mutation 方法执行中），则不触发依赖
+    if (!shouldTrack) return;
+
     const depsMap = targetMap.get(target);
     if (!depsMap) return;
 
@@ -34,6 +37,11 @@ export function trigger(target, key) {
     if (Array.isArray(target)) {
         // 数组的 push/pop/shift/unshift/splice 等方法会修改 length
         if (key === 'length') {
+            // 触发 length 本身的依赖
+            const lengthDep = depsMap.get('length');
+            if (lengthDep) {
+                lengthDep.forEach(effectFn => effectFn());
+            }
             // 当数组长度变化时，触发所有索引的依赖
             depsMap.forEach((dep, k) => {
                 if (k !== 'length') {
@@ -72,12 +80,24 @@ const arrayInstrumentations = {};
 arrayMethods.forEach(method => {
     const original = Array.prototype[method];
     arrayInstrumentations[method] = function(...args) {
-        // 先执行原始方法
-        const result = original.apply(this, args);
+        // mutation 方法执行时暂停依赖追踪，避免 effect 内部递归触发
+        let result;
+        if (arrayMethods.includes(method)) {
+            pauseTracking();
+            try {
+                // 先执行原始方法
+                result = original.apply(this, args);
+            } finally {
+                enableTracking();
+            }
+        } else {
+            // 先执行原始方法
+            result = original.apply(this, args);
+        }
         // 手动触发 length 的依赖
         trigger(this, 'length');
         // 对于 push/unshift/splice，还需要触发新增索引的依赖
-        if (method === 'push' || method === 'unshift' || method === 'splice') {
+        if (['push', 'unshift', 'splice'].includes(method)) {
             const len = this.length;
             const depsMap = targetMap.get(this);
             if (depsMap) {
