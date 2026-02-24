@@ -1,0 +1,184 @@
+/**
+ * 响应式系统 (Reactivity System)
+ */
+let activeEffect = null;
+let shouldTrack = true;  // 控制是否追踪
+const targetMap = new WeakMap();
+
+export function pauseTracking() {
+    shouldTrack = false;
+}
+
+export function enableTracking() {
+    shouldTrack = true;
+}
+
+export function isTracking() {
+    return shouldTrack && !!activeEffect;
+}
+
+export function track(target, key) {
+    if (!activeEffect || !shouldTrack) return;
+    let depsMap = targetMap.get(target);
+    if (!depsMap) targetMap.set(target, (depsMap = new Map()));
+    let dep = depsMap.get(key);
+    if (!dep) depsMap.set(key, (dep = new Set()));
+    dep.add(activeEffect);
+}
+
+export function trigger(target, key) {
+    const depsMap = targetMap.get(target);
+    if (!depsMap) return;
+
+    // 数组特殊处理
+    if (Array.isArray(target)) {
+        // 数组的 push/pop/shift/unshift/splice 等方法会修改 length
+        if (key === 'length') {
+            // 当数组长度变化时，触发所有索引的依赖
+            depsMap.forEach((dep, k) => {
+                if (k !== 'length') {
+                    dep.forEach(effectFn => effectFn());
+                }
+            });
+        }
+        // 通过索引赋值时（如 arr[0] = x），如果索引 >= length，也需要触发 length 的依赖
+        if (typeof key === 'symbol') {
+            // symbol 类型的 key（如迭代器方法）不处理
+            return;
+        }
+        const length = depsMap.get('length');
+        if (length) {
+            // 索引 >= 旧 length 时，触发 length 依赖
+            const effects = [];
+            length.forEach(effectFn => effects.push(effectFn));
+            effects.forEach(effectFn => effectFn());
+        }
+    }
+
+    const dep = depsMap.get(key);
+    if (dep) {
+        dep.forEach(effectFn => effectFn());
+    }
+}
+
+function isObject(val) {
+    return val !== null && typeof val === 'object';
+}
+
+// --- 数组 mutation 方法拦截 ---
+const arrayMethods = ['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse'];
+const arrayInstrumentations = {};
+
+arrayMethods.forEach(method => {
+    const original = Array.prototype[method];
+    arrayInstrumentations[method] = function(...args) {
+        // 先执行原始方法
+        const result = original.apply(this, args);
+        // 手动触发 length 的依赖
+        trigger(this, 'length');
+        // 对于 push/unshift/splice，还需要触发新增索引的依赖
+        if (method === 'push' || method === 'unshift' || method === 'splice') {
+            const len = this.length;
+            const depsMap = targetMap.get(this);
+            if (depsMap) {
+                for (let i = 0; i < args.length; i++) {
+                    const dep = depsMap.get(String(len - args.length + i));
+                    if (dep) {
+                        dep.forEach(effectFn => effectFn());
+                    }
+                }
+            }
+        }
+        return result;
+    };
+});
+
+// --- reactive 实现 ---
+function createReactiveObject(target, shallow = false) {
+    if (!isObject(target)) {
+        console.warn(`reactive() 需要接收一个对象，收到的是: ${typeof target}`);
+        return target;
+    }
+    return new Proxy(target, {
+        get(obj, key, receiver) {
+            // 数组特殊处理：拦截 mutation 方法
+            if (Array.isArray(obj) && arrayInstrumentations[key]) {
+                return arrayInstrumentations[key];
+            }
+
+            track(obj, key);
+            const res = Reflect.get(obj, key, receiver);
+            // shallowReactive: 不对嵌套对象做深层代理
+            if (shallow) return res;
+            // reactive: 嵌套对象递归代理（惰性）
+            if (isObject(res)) return reactive(res);
+            return res;
+        },
+        set(obj, key, value, receiver) {
+            const oldValue = obj[key];
+            const res = Reflect.set(obj, key, value, receiver);
+            if (oldValue !== value) {
+                trigger(obj, key);
+            }
+            return res;
+        }
+    });
+}
+
+export function reactive(target) {
+    return createReactiveObject(target, false);
+}
+
+// --- shallowReactive 实现 ---
+// 只有根级属性是响应式的，嵌套对象不会被 reactive 包裹
+export function shallowReactive(target) {
+    return createReactiveObject(target, true);
+}
+
+// --- ref 实现 ---
+function convert(value) {
+    return isObject(value) ? reactive(value) : value;
+}
+
+class RefImpl {
+    constructor(value, _shallow = false) {
+        this._shallow = _shallow;
+        this._rawValue = value;
+        this._value = _shallow ? value : convert(value);
+        this.__v_isRef = true;
+    }
+    get value() {
+        track(this, 'value');
+        return this._value;
+    }
+    set value(newValue) {
+        if (newValue !== this._rawValue) {
+            this._rawValue = newValue;
+            this._value = this._shallow ? newValue : convert(newValue);
+            trigger(this, 'value');
+        }
+    }
+}
+
+function createRef(value, shallow) {
+    return new RefImpl(value, shallow);
+}
+
+export function ref(value) {
+    return createRef(value, false);
+}
+
+// --- shallowRef 实现 ---
+// .value 不会被 reactive 深层代理，只有 .value 本身的替换才会触发响应
+export function shallowRef(value) {
+    return createRef(value, true);
+}
+
+export function effect(fn) {
+    const _effect = function() {
+        activeEffect = _effect;
+        fn();
+        activeEffect = null;
+    };
+    _effect();
+}
