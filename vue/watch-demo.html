@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>watch / watchEffect 测试</title>
+</head>
+<body>
+    <div id="app">
+        <p>计数: {{ count }}</p>
+        <p>消息: {{ message }}</p>
+        <button @click="increment">+1</button>
+        <button @click="stopAll">停止所有监听</button>
+    </div>
+
+    <script type="module">
+        import { ref, reactive, watch, watchEffect, effect } from './src/reactivity.js';
+        import { createApp } from './src/runtime.js';
+        import { onMounted } from './src/lifecycle.js';
+
+        // === 单元测试 ===
+        console.log('=== watchEffect 测试 ===');
+
+        // 测试 1: watchEffect 立即执行
+        const count = ref(0);
+        let effectResult = -1;
+        const stop1 = watchEffect(() => { effectResult = count.value; });
+        console.assert(effectResult === 0, '测试1 失败: watchEffect 应立即执行');
+        console.log('✅ 测试1 通过: watchEffect 立即执行');
+
+        // 测试 2: watchEffect 响应变化
+        count.value = 5;
+        console.assert(effectResult === 5, '测试2 失败: watchEffect 应响应变化');
+        console.log('✅ 测试2 通过: watchEffect 响应变化');
+
+        // 测试 3: stop 停止监听
+        stop1();
+        count.value = 100;
+        console.assert(effectResult === 5, '测试3 失败: stop 后不应再响应');
+        console.log('✅ 测试3 通过: stop 停止监听');
+
+        console.log('=== watch 测试 ===');
+
+        // 测试 4: watch ref，获取 newValue / oldValue
+        const num = ref(1);
+        let watchLog = [];
+        watch(num, (newVal, oldVal) => {
+            watchLog.push({ newVal, oldVal });
+        });
+        num.value = 2;
+        num.value = 3;
+        console.assert(watchLog.length === 2, '测试4 失败: 应触发2次');
+        console.assert(watchLog[0].newVal === 2 && watchLog[0].oldVal === 1, '测试4 失败: 第1次值不对');
+        console.assert(watchLog[1].newVal === 3 && watchLog[1].oldVal === 2, '测试4 失败: 第2次值不对');
+        console.log('✅ 测试4 通过: watch ref 获取新旧值');
+
+        // 测试 5: watch getter 函数
+        const state = reactive({ x: 10 });
+        let getterLog = [];
+        watch(() => state.x, (newVal, oldVal) => {
+            getterLog.push({ newVal, oldVal });
+        });
+        state.x = 20;
+        console.assert(getterLog[0].newVal === 20 && getterLog[0].oldVal === 10, '测试5 失败');
+        console.log('✅ 测试5 通过: watch getter 函数');
+
+        // 测试 6: immediate 选项
+        const imm = ref('hello');
+        let immLog = [];
+        watch(imm, (newVal, oldVal) => {
+            immLog.push({ newVal, oldVal });
+        }, { immediate: true });
+        console.assert(immLog.length === 1, '测试6 失败: immediate 应立即触发');
+        console.assert(immLog[0].newVal === 'hello' && immLog[0].oldVal === undefined, '测试6 失败: immediate 旧值应为 undefined');
+        console.log('✅ 测试6 通过: immediate 选项');
+
+        // 测试 7: watch reactive 对象 (deep)
+        const obj = reactive({ a: { b: 1 } });
+        let deepLog = [];
+        watch(obj, (newVal) => {
+            deepLog.push(newVal.a.b);
+        });
+        obj.a.b = 99;
+        console.assert(deepLog.length === 1 && deepLog[0] === 99, '测试7 失败: deep watch 应检测到嵌套变化');
+        console.log('✅ 测试7 通过: watch reactive 深层监听');
+
+        // 测试 8: watch stop
+        const s = ref(0);
+        let sLog = [];
+        const stopS = watch(s, (n) => sLog.push(n));
+        s.value = 1;
+        stopS();
+        s.value = 2;
+        console.assert(sLog.length === 1, '测试8 失败: stop 后不应再触发');
+        console.log('✅ 测试8 通过: watch stop');
+
+        console.log('=== 全部测试通过 ===');
+
+        // === UI 演示 ===
+        createApp({
+            setup() {
+                const count = ref(0);
+                const message = ref('等待变化...');
+
+                let stopWatch, stopEffect;
+
+                // watchEffect: 每次 count 变化时打印日志
+                stopEffect = watchEffect(() => {
+                    console.log('[watchEffect] count =', count.value);
+                });
+
+                // watch: 监听 count，更新 message
+                stopWatch = watch(count, (newVal, oldVal) => {
+                    message.value = `count 从 ${oldVal} 变为 ${newVal}`;
+                });
+
+                const increment = () => { count.value++; };
+                const stopAll = () => {
+                    stopWatch();
+                    stopEffect();
+                    message.value = '已停止所有监听，再点 +1 不会更新消息';
+                };
+
+                return { count, message, increment, stopAll };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>

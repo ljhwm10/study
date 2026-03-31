@@ -267,3 +267,92 @@ class ComputedRefImpl {
 export function computed(getter) {
     return new ComputedRefImpl(getter);
 }
+
+// --- watchEffect 实现 ---
+// 立即执行传入的函数，并在其依赖变化时重新执行
+// 返回一个 stop 函数，调用后停止监听
+export function watchEffect(fn) {
+    let active = true;
+    const _effect = function() {
+        if (!active) return;
+        activeEffect = _effect;
+        fn();
+        activeEffect = null;
+    };
+    _effect();
+
+    // 返回 stop 函数
+    return () => { active = false; };
+}
+
+// --- watch 实现 ---
+// watch(source, callback, options?)
+// source 可以是：ref、reactive 对象、或 getter 函数
+// callback 接收 (newValue, oldValue)
+// options: { immediate?: boolean, deep?: boolean }
+function traverse(value, seen = new Set()) {
+    // 递归访问对象的所有属性，触发 track 收集依赖（用于 deep watch）
+    if (!isObject(value) || seen.has(value)) return value;
+    seen.add(value);
+    for (const key in value) {
+        traverse(value[key], seen);
+    }
+    return value;
+}
+
+export function watch(source, cb, options = {}) {
+    let getter;
+
+    // 判断 source 类型，统一转为 getter 函数
+    if (typeof source === 'function') {
+        // watch(() => state.count, cb)
+        getter = source;
+    } else if (source && source.__v_isRef) {
+        // watch(refVal, cb)
+        getter = () => source.value;
+    } else if (isObject(source)) {
+        // watch(reactiveObj, cb) — 默认 deep
+        getter = () => traverse(source);
+        if (options.deep === undefined) options.deep = true;
+    } else {
+        getter = () => source;
+    }
+
+    // 如果显式 deep，包装 getter
+    if (options.deep && typeof source === 'function') {
+        const originalGetter = getter;
+        getter = () => traverse(originalGetter());
+    }
+
+    let oldValue;
+    let active = true;
+
+    const _effect = function() {
+        if (!active) return;
+        activeEffect = _effect;
+        const newValue = getter();
+        activeEffect = null;
+        return newValue;
+    };
+
+    // 当依赖变化时，执行 callback
+    _effect._scheduler = () => {
+        if (!active) return;
+        const newValue = _effect();
+        cb(newValue, oldValue);
+        oldValue = newValue;
+    };
+
+    // 首次运行收集依赖
+    if (options.immediate) {
+        // immediate: 立即执行一次 callback
+        const newValue = _effect();
+        cb(newValue, undefined);
+        oldValue = newValue;
+    } else {
+        oldValue = _effect();
+    }
+
+    // 返回 stop 函数
+    return () => { active = false; };
+}
