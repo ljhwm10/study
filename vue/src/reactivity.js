@@ -203,13 +203,52 @@ export function shallowRef(value) {
     return createRef(value, true);
 }
 
-export function effect(fn) {
+// --- nextTick & 异步更新队列 ---
+// 核心思路：数据变化时不立即更新 DOM，而是把更新任务推入队列，
+// 在当前同步代码执行完毕后（微任务阶段）统一刷新。
+// 这样同一个 tick 内多次修改数据，DOM 只更新一次。
+
+const queue = new Set();       // 用 Set 去重，同一个 effect 只入队一次
+let isFlushing = false;        // 是否正在刷新队列
+let isFlushPending = false;    // 是否已经安排了刷新（微任务已入队）
+
+const resolvedPromise = Promise.resolve();
+
+export function nextTick(fn) {
+    // 返回一个 Promise，在当前队列刷新完毕后执行 fn
+    return fn ? resolvedPromise.then(fn) : resolvedPromise;
+}
+
+function flushJobs() {
+    isFlushPending = false;
+    isFlushing = true;
+    // 执行队列中的所有任务
+    queue.forEach(job => job());
+    queue.clear();
+    isFlushing = false;
+}
+
+export function queueJob(job) {
+    queue.add(job);  // Set 自动去重
+    if (!isFlushPending) {
+        isFlushPending = true;
+        // 将刷新推迟到微任务阶段
+        resolvedPromise.then(flushJobs);
+    }
+}
+
+export function effect(fn, options = {}) {
     const _effect = function() {
         activeEffect = _effect;
         fn();
         activeEffect = null;
     };
+    // 如果提供了 scheduler，依赖变化时调用 scheduler 而不是直接执行 effect
+    if (options.scheduler) {
+        _effect._scheduler = options.scheduler;
+    }
     _effect();
+    return _effect;
 }
 
 // --- computed 实现 ---

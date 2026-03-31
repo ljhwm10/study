@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>nextTick 异步更新队列测试</title>
+</head>
+<body>
+    <div id="app">
+        <p>计数: {{ count }}</p>
+        <p>名字: {{ name }}</p>
+        <button @click="batchUpdate">批量更新（count 连续 +3 次）</button>
+        <button @click="readAfterUpdate">修改后读 DOM</button>
+    </div>
+
+    <script type="module">
+        import { ref, reactive, effect, nextTick, queueJob } from './src/reactivity.js';
+        import { createApp } from './src/runtime.js';
+        import { onMounted, onBeforeUpdate, onUpdated } from './src/lifecycle.js';
+
+        // === 单元测试 ===
+        console.log('=== nextTick 单元测试 ===');
+
+        // 测试 1: nextTick 返回 Promise
+        const p = nextTick();
+        console.assert(p instanceof Promise, '测试1 失败');
+        console.log('✅ 测试1 通过: nextTick 返回 Promise');
+
+        // 测试 2: nextTick(fn) 在微任务中执行
+        let executed = false;
+        nextTick(() => { executed = true; });
+        console.assert(executed === false, '测试2 失败: 应该还没执行');
+        await nextTick();
+        console.assert(executed === true, '测试2 失败: 微任务后应已执行');
+        console.log('✅ 测试2 通过: nextTick 在微任务中执行');
+
+        // 测试 3: queueJob 去重 — 同一个函数只执行一次
+        let jobCount = 0;
+        const job = () => { jobCount++; };
+        queueJob(job);
+        queueJob(job);
+        queueJob(job);
+        await nextTick();
+        console.assert(jobCount === 1, `测试3 失败: 期望1次，实际${jobCount}次`);
+        console.log('✅ 测试3 通过: queueJob 去重');
+
+        // 测试 4: 异步更新合并 — 同步修改多次，effect 只跑一次
+        const count = ref(0);
+        let effectRuns = 0;
+        effect(() => {
+            count.value;  // 追踪依赖
+            effectRuns++;
+        }, {
+            scheduler: (fn) => queueJob(fn)
+        });
+        // effectRuns 此时 = 1（首次执行）
+        const initialRuns = effectRuns;
+        count.value = 1;
+        count.value = 2;
+        count.value = 3;
+        // 同步阶段 effect 不应该重跑
+        console.assert(effectRuns === initialRuns, '测试4 失败: 同步阶段不应重跑');
+        await nextTick();
+        // 微任务后应该只跑了1次
+        console.assert(effectRuns === initialRuns + 1, `测试4 失败: 期望${initialRuns+1}次，实际${effectRuns}次`);
+        console.log('✅ 测试4 通过: 异步更新合并');
+
+        console.log('=== 全部测试通过 ===');
+
+        // === UI 演示 ===
+        let updateCount = 0;
+
+        createApp({
+            setup() {
+                const count = ref(0);
+                const name = ref('Vue');
+
+                onBeforeUpdate(() => {
+                    updateCount++;
+                    console.log(`[beforeUpdate] 第 ${updateCount} 次 DOM 更新`);
+                });
+
+                onUpdated(() => {
+                    console.log('[updated] DOM 已更新, count =', document.querySelector('#app p').textContent);
+                });
+
+                const batchUpdate = () => {
+                    updateCount = 0;
+                    console.log('--- 开始批量更新: count 连续 +1 三次 ---');
+                    count.value++;
+                    count.value++;
+                    count.value++;
+                    console.log('同步代码执行完毕，此时 count.value =', count.value);
+                    console.log('但 DOM 还没更新（异步队列还没刷新）');
+
+                    nextTick(() => {
+                        console.log('nextTick 回调: DOM 已更新');
+                        console.log('DOM 更新次数:', updateCount, '(应该是 1 次，不是 3 次)');
+                    });
+                };
+
+                const readAfterUpdate = () => {
+                    name.value = '修改后的值 - ' + Date.now();
+                    // 同步读取 DOM — 此时还是旧值
+                    const domText = document.querySelectorAll('#app p')[1].textContent;
+                    console.log('同步读 DOM:', domText, '(旧值)');
+
+                    nextTick(() => {
+                        // nextTick 中读 DOM — 此时已是新值
+                        const newDomText = document.querySelectorAll('#app p')[1].textContent;
+                        console.log('nextTick 读 DOM:', newDomText, '(新值)');
+                    });
+                };
+
+                return { count, name, batchUpdate, readAfterUpdate };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>

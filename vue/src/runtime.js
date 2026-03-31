@@ -1,7 +1,7 @@
 /**
  * 运行时：模板编译、自动解包与应用挂载 (Runtime / Compiler)
  */
-import { effect } from './reactivity.js';
+import { effect, queueJob } from './reactivity.js';
 import { invokeHooks, createComponentInstance, setCurrentInstance } from './lifecycle.js';
 
 // 自动解包 ref (Template Unwrapping)
@@ -33,18 +33,26 @@ function setVal(context, path, value) {
     target[lastKey] = value;
 }
 
-// 包装 effect，在 DOM 更新前后触发 beforeUpdate / updated 钩子
+// 包装 effect，使用异步队列调度 DOM 更新
+// 首次渲染同步执行，后续更新通过 queueJob 推入微任务队列
+// 同一个 tick 内多次数据变化，DOM 只更新一次
 function instanceEffect(instance, fn) {
     let isFirst = true;
+
+    const update = () => {
+        invokeHooks(instance.bu);  // beforeUpdate
+        fn();
+        invokeHooks(instance.u);   // updated
+    };
+
     effect(() => {
         if (isFirst) {
-            // 首次运行是初始渲染，不触发 update 钩子
+            // 首次运行是初始渲染，同步执行，不触发 update 钩子
             fn();
             isFirst = false;
         } else {
-            invokeHooks(instance.bu);  // beforeUpdate
-            fn();
-            invokeHooks(instance.u);   // updated
+            // 后续更新推入异步队列，合并同一 tick 内的多次变化
+            queueJob(update);
         }
     });
 }
