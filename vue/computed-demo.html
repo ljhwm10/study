@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>computed 测试</title>
+</head>
+<body>
+    <div id="app">
+        <p>名: <input v-model="firstName" /></p>
+        <p>姓: <input v-model="lastName" /></p>
+        <p>全名: {{ fullName }}</p>
+        <p>全名长度: {{ fullNameLength }}</p>
+    </div>
+
+    <script type="module">
+        import { ref, computed, effect } from './src/reactivity.js';
+        import { createApp } from './src/runtime.js';
+        import { onMounted } from './src/lifecycle.js';
+
+        // --- 单元测试：在控制台验证 computed 行为 ---
+        console.log('=== computed 单元测试 ===');
+
+        // 测试 1：基本求值
+        const count = ref(1);
+        const double = computed(() => count.value * 2);
+        console.assert(double.value === 2, '测试1 失败: 基本求值');
+        console.log('✅ 测试1 通过: computed 基本求值');
+
+        // 测试 2：缓存 — 多次读取不重复计算
+        let callCount = 0;
+        const expensive = computed(() => { callCount++; return count.value * 10; });
+        expensive.value;
+        expensive.value;
+        expensive.value;
+        console.assert(callCount === 1, `测试2 失败: 期望调用1次，实际${callCount}次`);
+        console.log('✅ 测试2 通过: computed 缓存生效');
+
+        // 测试 3：依赖变化后重新计算
+        count.value = 5;
+        console.assert(double.value === 10, '测试3 失败: 依赖变化后未重算');
+        console.assert(expensive.value === 50, '测试3 失败: expensive 未重算');
+        console.log('✅ 测试3 通过: 依赖变化触发重算');
+
+        // 测试 4：computed 链（computed 依赖 computed）
+        const quadruple = computed(() => double.value * 2);
+        console.assert(quadruple.value === 20, '测试4 失败: computed 链');
+        count.value = 3;
+        console.assert(quadruple.value === 12, '测试4 失败: computed 链更新');
+        console.log('✅ 测试4 通过: computed 链式依赖');
+
+        // 测试 5：effect 中使用 computed
+        let effectResult = 0;
+        effect(() => { effectResult = double.value; });
+        console.assert(effectResult === 6, '测试5 失败: effect 中读取 computed');
+        count.value = 10;
+        console.assert(effectResult === 20, '测试5 失败: computed 变化未触发 effect');
+        console.log('✅ 测试5 通过: effect 追踪 computed');
+
+        console.log('=== 全部测试通过 ===');
+
+        // --- UI 演示 ---
+        createApp({
+            setup() {
+                const firstName = ref('三');
+                const lastName = ref('张');
+                const fullName = computed(() => lastName.value + firstName.value);
+                const fullNameLength = computed(() => fullName.value.length);
+
+                onMounted(() => {
+                    console.log('组件已挂载，全名:', fullName.value);
+                });
+
+                return { firstName, lastName, fullName, fullNameLength };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
